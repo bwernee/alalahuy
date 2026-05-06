@@ -373,6 +373,10 @@ export class MemoryRecallChallengePage implements OnDestroy, ViewWillEnter {
 
     this.isBusy = true;
 
+    //formula for score:
+    //score = correct answers / total questions
+    //correct answers = number of cards that were correctly selected
+    //total questions = number of cards that were presented
     const selected = this.recallCards.filter(c => c.isSelected); // tanan napili
     const correct = selected.filter(c => this.studyCards.includes(c.emoji)); // napili nga sakto
     const falseSelected = selected.filter(c => !this.studyCards.includes(c.emoji)); // napili nga sayop
@@ -427,6 +431,11 @@ export class MemoryRecallChallengePage implements OnDestroy, ViewWillEnter {
   get retentionRate(): number {
     // Same as recall percent for this design.
     return this.recallPercent;
+  }
+
+  /** User included this study image in their final recall selection (for result highlight). */
+  studyImageWasPicked(src: string): boolean {
+    return this.recallCards.some(c => c.emoji === src && c.isSelected);
   }
 
   private buildSessionData() {

@@ -89,9 +89,16 @@
       <h2 class="panel-title">{{ isPerfectRun ? 'Nice job! You remembered it well 💙' : 'Well done for trying 😊' }}</h2>
 
       <div class="result-review">
-        <p class="instruction"><strong>Correct answers:</strong></p>
-        <div class="grid grid-study result-grid">
-          <div class="study-card" *ngFor="let e of correctAnswerCards">
+        <p class="instruction">
+          <strong>{{ isPerfectRun ? 'You got them all — nice!' : 'The correct pictures were:' }}</strong>
+        </p>
+        <div class="grid grid-study result-grid" [class.result-grid--perfect]="isPerfectRun">
+          <div
+            class="study-card result-review-card"
+            *ngFor="let e of correctAnswerCards"
+            [class.result-review-card--perfect]="isPerfectRun"
+            [class.result-review-card--picked]="!isPerfectRun && studyImageWasPicked(e)"
+            [class.result-review-card--missed]="!isPerfectRun && !studyImageWasPicked(e)">
             <img class="mrc-face__img" [src]="e" alt="" decoding="async" />
           </div>
         </div>

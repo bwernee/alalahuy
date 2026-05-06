@@ -5,6 +5,11 @@ import { MediaService } from '../services/media.service';
 import { FirebaseService } from '../services/firebase.service';
 import { ConfirmModalComponent } from '../shared/confirm-modal/confirm-modal.component';
 
+/**
+ * ADD FLASHCARD (Photo + optional Audio)
+ *
+ * Notes are grouped near each function below (init/category/photo/audio/save).
+ */
 
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -55,14 +60,26 @@ const FS_BASE64: any = ((): any => {
   standalone: false,
 })
 export class AddFlashcardPage implements OnInit {
+  // =============================================================================
+  // FORM STATE (name / photo / audio)
+  // =============================================================================
   name = '';
   image: string | null = null;
   audio: string | null = null;
 
+  /**
+   * Image confirmation flow:
+   * - user picks a new image → goes to `pendingImage`
+   * - a small confirm modal opens (`isImageConfirmOpen`)
+   * - confirm moves it into `image`; cancel clears pending
+   */
   pendingImage: string | null = null;
   isImageConfirmOpen = false;
 
   
+  // =============================================================================
+  // CATEGORY TARGET (built-in vs custom)
+  // =============================================================================
   category: BuiltinCat = 'people';
 
   
@@ -71,6 +88,9 @@ export class AddFlashcardPage implements OnInit {
   selectedCustomCategoryId: string | null = null;
 
   
+  // =============================================================================
+  // ENTRY CONTEXT (default target + edit mode + source page)
+  // =============================================================================
   defaultCategoryId: string | null = null;
   defaultCategoryName: string | null = null;
 
@@ -81,6 +101,9 @@ export class AddFlashcardPage implements OnInit {
   isEditMode = false;
   editCardId: string | null = null;
 
+  // =============================================================================
+  // AUDIO RECORDING STATE
+  // =============================================================================
   isRecording = false;
   recordingTime = '00:00';
   recordingLimitReached = false;
@@ -89,10 +112,16 @@ export class AddFlashcardPage implements OnInit {
   private isStopRecordingPromptOpen = false;
   private stopRecordingAlert?: HTMLIonAlertElement;
 
+  // =============================================================================
+  // AUDIO PLAYBACK STATE (preview)
+  // =============================================================================
   isPlaying = false;
   currentTime = 0;
   audioDuration: number = 0;
 
+  // =============================================================================
+  // SAVE STATE (blocking loader + navigation)
+  // =============================================================================
   isSaving = false;
   private activeLoading?: HTMLIonLoadingElement;
 
@@ -113,6 +142,12 @@ export class AddFlashcardPage implements OnInit {
   ) {}
 
   ngOnInit() {
+    /**
+     * Entry parsing:
+     * - defaultCategoryId/defaultCategoryName can come from Router state OR query params.
+     * - `from=category-match` enables a single combined dropdown (built-in + custom options).
+     * - edit mode can be hydrated via query params (fast path) or by reading storage (fallback).
+     */
     const st = (this.router.getCurrentNavigation()?.extras?.state || {}) as any;
     const stateId: string | undefined = st.defaultCategoryId;
     const stateName: string | undefined = st.defaultCategoryName;
@@ -175,6 +210,11 @@ export class AddFlashcardPage implements OnInit {
   }
 
   ionViewWillLeave() {
+    /**
+     * GROUP: Recording safety on page leave
+     * - If the user leaves while recording, auto-stop and save up to current time
+     *   so the captured audio isn't lost.
+     */
     // If the user leaves while recording (or dismisses the prompt), auto-stop and save up to current time.
     if (this.isRecording) {
       this.autoStopAndSaveRecording().catch(() => {});
@@ -182,6 +222,14 @@ export class AddFlashcardPage implements OnInit {
   }
 
   private setupCategorySelectOptions() {
+    /**
+     * GROUP: Category target selection (combined dropdown mode)
+     * - Enabled by `from=category-match`.
+     * - Builds keys:
+     *   - `builtin:people|places|objects`
+     *   - `custom:<categoryId>`
+     * - Sets `selectedCategoryKey` to the current target.
+     */
     if (!this.fromCategoryMatch) return;
 
     const opts: { key: string; label: string }[] = [];
@@ -218,6 +266,11 @@ export class AddFlashcardPage implements OnInit {
   }
 
   onCategorySelectChange(key: string) {
+    /**
+     * GROUP: Category target selection (combined dropdown change)
+     * - `builtin:*` → `activeTarget='builtin'`, updates `category`
+     * - `custom:*`  → `activeTarget='custom'`, updates `selectedCustomCategoryId`
+     */
     this.selectedCategoryKey = key;
     if (!key) return;
 
@@ -266,6 +319,15 @@ export class AddFlashcardPage implements OnInit {
   }
 
   async onBack() {
+    /**
+     * GROUP: Back behavior
+     * Back behavior:
+     * - If NOT recording:
+     *   - no unsaved changes → close immediately
+     *   - with changes → confirm "Go back? changes lost"
+     * - If recording:
+     *   - treat as an interruption: prompt stop vs continue; if dismissed via backdrop → stop & save
+     */
     if (!this.isRecording) {
       if (!this.hasUnsavedChanges()) {
         await this.closeModal();
@@ -374,6 +436,11 @@ export class AddFlashcardPage implements OnInit {
 
   
   selectTarget(t: 'builtin' | 'custom') {
+    /**
+     * GROUP: Category target selection (simple UI)
+     * - builtin: clears custom selection
+     * - custom: auto-select first custom category when available
+     */
     this.activeTarget = t;
     if (t === 'builtin') {
       this.selectedCustomCategoryId = null;
@@ -396,6 +463,12 @@ export class AddFlashcardPage implements OnInit {
 
   
   async takePhoto() {
+    /**
+     * GROUP: Photo (camera)
+     * - Prompts to stop recording if needed.
+     * - Stores result in `pendingImage` first; user must confirm to move into `image`.
+     */
+    // Photo capture flow: may prompt to stop recording first, then store result to `pendingImage`.
     if (await this.maybePromptToStopRecording('take a photo')) return;
     try { 
       const dataUrl = await this.mediaService.takePhoto(); 
@@ -408,6 +481,12 @@ export class AddFlashcardPage implements OnInit {
     }
   }
   async selectImage() {
+    /**
+     * GROUP: Photo (gallery)
+     * - Same confirm flow as camera:
+     *   validate → `pendingImage` → confirm → `image`
+     */
+    // Gallery flow: same as takePhoto, but uses gallery picker.
     if (await this.maybePromptToStopRecording('select an image')) return;
     try { 
       const dataUrl = await this.mediaService.chooseFromGallery(); 
@@ -421,6 +500,15 @@ export class AddFlashcardPage implements OnInit {
   }
 
   private async handleNewImageCandidate(dataUrl: string) {
+    /**
+     * GROUP: Photo candidate validation + confirm modal
+     * - Validation blocks:
+     *   - videos
+     *   - non PNG/JPEG
+     *   - >5MB (see `MAX_IMAGE_BYTES`)
+     * - If ok: opens confirm UI via `isImageConfirmOpen=true`.
+     */
+    // Validate quickly (format + size), then open a small confirm modal.
     const validation = this.validateSelectedImageDataUrl(dataUrl);
     if (!validation.ok) {
       await this.showAlert('Invalid Image', validation.message);
@@ -483,6 +571,12 @@ export class AddFlashcardPage implements OnInit {
 
   
   async selectAudio() {
+    /**
+     * GROUP: Audio (upload)
+     * - Pick file → normalize to dataURL when needed → measure duration.
+     * - Rejects >60s (see `updateAccurateDuration()`).
+     */
+    // Audio upload flow: pick file → normalize into a data URL if needed → measure duration.
     if (await this.maybePromptToStopRecording('upload audio')) return;
     try {
       console.log('Starting audio file selection...');
@@ -524,6 +618,19 @@ export class AddFlashcardPage implements OnInit {
 
   
   async recordAudio() {
+    /**
+     * GROUP: Audio (record)
+     * - Toggle start/stop.
+     * - UI ticker updates every 250ms.
+     * - Auto-stops at `MAX_RECORDING_TIME` (60s).
+     *
+     * Recording is a toggle:
+     * - If already recording → stop, store audio, measure duration
+     * - Else → start recording + setInterval ticker
+     *
+     * Auto-stop:
+     * - if elapsed reaches MAX_RECORDING_TIME (60s), stop and show an alert.
+     */
     console.log(' recordAudio called, isRecording:', this.isRecording);
     
     if (this.isRecording) {
@@ -733,6 +840,12 @@ export class AddFlashcardPage implements OnInit {
   }
 
   private async maybePromptToStopRecording(actionLabel: string): Promise<boolean> {
+    /**
+     * GROUP: Recording guard rails
+     * - While recording: blocks other actions (photo/audio/save/delete/back) until user decides.
+     * - Backdrop-dismiss = auto-stop & save.
+     * - Re-entrant safety: if prompt is already open, auto-stop & save.
+     */
     if (!this.isRecording) return false;
 
     // If a prompt is already open, treat it as "user didn't respond" and auto-stop+save.
@@ -1202,6 +1315,27 @@ export class AddFlashcardPage implements OnInit {
 
   
   async saveFlashcard() {
+    /**
+     * GROUP: Save pipeline (create/update)
+     * - Validates: name, photo (if new), custom category (if custom target).
+     * - Shows blocking loader.
+     * - Normalizes media:
+     *   - image → `ensurePersistentSrc(...,'img')` (+ compress for Firestore field limits)
+     *   - audio → keep dataURL or normalize via `ensurePersistentSrc(...,'aud')`
+     * - Writes to Firebase:
+     *   - update: `updateStructuredFlashcard`
+     *   - create: `createFlashcard`
+     * - Dispatches `flashcard-added|flashcard-updated`.
+     * - Saves localStorage in background (`queueMicrotask`) to avoid UI freeze.
+     *
+     * Save pipeline (important order):
+     * - validate required fields
+     * - show blocking loader
+     * - ensure image/audio are persistent sources (filesystem or optimized data URL)
+     * - write to Firebase (create or update)
+     * - background-save to localStorage (non-blocking) + dispatch event
+     * - hide loader → show "Saved!" modal → navigate back
+     */
     if (this.isSaving) return;
     if (await this.maybePromptToStopRecording('save this flashcard')) return;
     
@@ -1351,6 +1485,7 @@ export class AddFlashcardPage implements OnInit {
   }
 
   private async presentToast(message: string, color: 'success' | 'danger' | 'warning' | 'medium' = 'success'): Promise<void> {
+    // Toast: short-lived feedback (1500ms).
     const toast = await this.toastCtrl.create({
       message,
       duration: 1500,
@@ -1494,6 +1629,19 @@ export class AddFlashcardPage implements OnInit {
   }
 
   private async navigateBack(): Promise<void> {
+    /**
+     * GROUP: Exit routing
+     * - If opened as a modal: dismiss.
+     * - Else navigate:
+     *   - builtin → `/people` | `/objects` | `/places`
+     *   - custom  → `/category/:id`
+     *
+     * Exit routing:
+     * - If presented as a modal → dismiss (preferred).
+     * - Else:
+     *   - builtin → /people | /objects | /places
+     *   - custom → /category/:id
+     */
     try {
       // Avoid double-navigation: only dismiss if this page is truly presented as a modal.
       // Otherwise, navigate via the router only.
